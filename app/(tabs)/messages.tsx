@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
-  ActivityIndicator, RefreshControl, AppState,
+  ActivityIndicator, RefreshControl, AppState, Image,
 } from 'react-native';
 
 import { router, useFocusEffect } from 'expo-router';

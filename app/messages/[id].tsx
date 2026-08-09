@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, FlatList, StyleSheet,
-  KeyboardAvoidingView, Platform, ActivityIndicator, Alert,
+  KeyboardAvoidingView, Platform, ActivityIndicator, Alert, Image,
 } from 'react-native';
 
 import { Stack, useLocalSearchParams, useNavigation } from 'expo-router';
@@ -257,7 +257,10 @@ export default function ConversationScreen() {
           <Image
             source={{ uri: item.content }}
             style={styles.bubbleImage}
-            contentFit="cover"
+            // `contentFit` is an expo-image prop; on react-native's Image it was
+            // silently ignored. resizeMode="cover" is the equivalent, and is
+            // also RN's default — so runtime rendering is unchanged.
+            resizeMode="cover"
           />
         ) : (
           <Text style={[styles.bubbleText, mine && styles.bubbleTextMine]}>

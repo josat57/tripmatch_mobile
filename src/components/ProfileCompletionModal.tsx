@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, TouchableOpacity, StyleSheet, ScrollView,
-  ActivityIndicator, Alert, Modal, TextInput, Image as RNImage,
+  ActivityIndicator, Alert, Modal, TextInput, Image,
 } from 'react-native';
 
 import * as ImagePicker from 'expo-image-picker';
