@@ -51,7 +51,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Allow TripMatch to use your location to find trips near you."
+          "locationWhenInUsePermission": "Allow TripMatch to use your location to find trips near you, and to share where you are with travel companions you choose. Sharing only happens while the app is open, and only with the people you pick."
         }
       ]
     ],

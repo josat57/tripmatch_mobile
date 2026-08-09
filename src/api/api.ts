@@ -542,4 +542,81 @@ export const PushNotifications = {
   },
 };
 
+// ── Live location sharing ───────────────────────────────────────────────
+export interface LocationShareViewer {
+  _id: string;
+  firstName?: string;
+  lastName?: string;
+  profileImage?: string;
+}
+
+export interface LocationSharePosition {
+  lng: number;
+  lat: number;
+  accuracy: number | null;
+  at: number;
+}
+
+export interface LocationShare {
+  _id: string;
+  user: string | LocationShareViewer;
+  trip: string | { _id: string; title?: string };
+  viewers: LocationShareViewer[];
+  precision: 'exact' | 'approx';
+  status: 'active' | 'paused' | 'ended';
+  expiresAt: string;
+  lastSeenAt?: string;
+  position?: LocationSharePosition | null;
+}
+
+/**
+ * Positions travel over the socket (src/lib/socket.ts); these endpoints manage
+ * the share itself — who may see it, and for how long.
+ */
+export const LocationShares = {
+  /** Shares you are currently broadcasting. */
+  mine: async () => {
+    const res = await api.get('/location-shares/mine');
+    return (unwrap(res) as { shares: LocationShare[] }).shares;
+  },
+
+  /** Shares other people have chosen to show you. */
+  incoming: async () => {
+    const res = await api.get('/location-shares/incoming');
+    return (unwrap(res) as { shares: LocationShare[] }).shares;
+  },
+
+  /**
+   * Start sharing. `viewerIds` is an explicit allowlist — the server rejects
+   * anyone who is not on the trip, and refuses blocked users.
+   */
+  start: async (params: {
+    tripId: string;
+    viewerIds: string[];
+    durationMinutes: number;
+    precision?: 'exact' | 'approx';
+  }) => {
+    const res = await api.post('/location-shares', params);
+    return (unwrap(res) as { share: LocationShare }).share;
+  },
+
+  /** Stop sharing. Also ejects viewers' live sockets server-side. */
+  stop: async (shareId: string) => {
+    const res = await api.delete(`/location-shares/${shareId}`);
+    return (unwrap(res) as { share: LocationShare }).share;
+  },
+
+  /** Remove one person without ending the share. */
+  removeViewer: async (shareId: string, viewerId: string) => {
+    const res = await api.delete(`/location-shares/${shareId}/viewers/${viewerId}`);
+    return (unwrap(res) as { share: LocationShare }).share;
+  },
+
+  /** One-off read; null when the sharer's device has gone quiet. */
+  position: async (shareId: string) => {
+    const res = await api.get(`/location-shares/${shareId}/position`);
+    return (unwrap(res) as { position: LocationSharePosition | null }).position;
+  },
+};
+
 export default api;
