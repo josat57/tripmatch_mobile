@@ -617,6 +617,45 @@ export const LocationShares = {
     const res = await api.get(`/location-shares/${shareId}/position`);
     return (unwrap(res) as { position: LocationSharePosition | null }).position;
   },
+
+  /**
+   * Mint a public link for someone without an account (WhatsApp, SMS…).
+   *
+   * The token comes back exactly once and is never retrievable again — the
+   * server stores only its hash. Defaults to coarse precision because these
+   * links get forwarded.
+   */
+  createLink: async (
+    shareId: string,
+    params: { durationMinutes?: number; precision?: 'exact' | 'approx'; label?: string } = {},
+  ) => {
+    const res = await api.post(`/location-shares/${shareId}/links`, params);
+    return unwrap(res) as {
+      token: string;
+      link: { _id: string; precision: string; label?: string; expiresAt: string };
+    };
+  },
+
+  /** Links created for a share, with view counts so forwarding is visible. */
+  listLinks: async (shareId: string) => {
+    const res = await api.get(`/location-shares/${shareId}/links`);
+    return (unwrap(res) as { links: LocationShareLinkSummary[] }).links;
+  },
+
+  /** Revoke a link — the only recall a sent message has. */
+  revokeLink: async (linkId: string) => {
+    const res = await api.delete(`/location-shares/links/${linkId}`);
+    return unwrap(res);
+  },
 };
+
+export interface LocationShareLinkSummary {
+  _id: string;
+  precision: 'exact' | 'approx';
+  label?: string;
+  expiresAt: string;
+  viewCount: number;
+  createdAt: string;
+}
 
 export default api;

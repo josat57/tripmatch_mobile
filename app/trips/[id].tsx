@@ -11,6 +11,7 @@ import PaymentWebView from '../../src/components/PaymentWebView';
 import LocationShareSheet from '../../src/components/LocationShareSheet';
 import LocationSharingBanner from '../../src/components/LocationSharingBanner';
 import LiveLocationList from '../../src/components/LiveLocationList';
+import LocationLinkButton from '../../src/components/LocationLinkButton';
 import { useLocationSharing } from '../../src/hooks/useLocationSharing';
 import { useIncomingShares } from '../../src/hooks/useIncomingShares';
 import { useAuth } from '../../src/contexts/AuthContext';
@@ -358,11 +359,17 @@ export default function TripDetailScreen() {
         {/* Pinned above the tabs so it stays visible whichever tab is open —
             a forgotten share is the failure mode this feature must avoid. */}
         {locationSharing.isSharing && (
-          <LocationSharingBanner
-            viewerCount={locationSharing.activeShare?.viewers.length ?? 0}
-            secondsRemaining={locationSharing.secondsRemaining}
-            onStop={locationSharing.stopSharing}
-          />
+          <>
+            <LocationSharingBanner
+              viewerCount={locationSharing.activeShare?.viewers.length ?? 0}
+              secondsRemaining={locationSharing.secondsRemaining}
+              onStop={locationSharing.stopSharing}
+            />
+            {/* Off-platform sharing only makes sense once a share exists. */}
+            {locationSharing.activeShare && (
+              <LocationLinkButton shareId={locationSharing.activeShare._id} />
+            )}
+          </>
         )}
 
         <ScrollView contentContainerStyle={styles.content}>
