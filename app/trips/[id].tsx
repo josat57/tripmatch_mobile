@@ -10,7 +10,9 @@ import { Trips, Users, Feed, TripComments, Payments } from '../../src/api/api';
 import PaymentWebView from '../../src/components/PaymentWebView';
 import LocationShareSheet from '../../src/components/LocationShareSheet';
 import LocationSharingBanner from '../../src/components/LocationSharingBanner';
+import LiveLocationList from '../../src/components/LiveLocationList';
 import { useLocationSharing } from '../../src/hooks/useLocationSharing';
+import { useIncomingShares } from '../../src/hooks/useIncomingShares';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { Colors, Fonts } from '../../src/theme';
 
@@ -70,6 +72,7 @@ export default function TripDetailScreen() {
   // Live location sharing
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const locationSharing = useLocationSharing();
+  const incomingShares = useIncomingShares(id);
 
   // Review state
   const [reviewVisible, setReviewVisible]       = useState(false);
@@ -481,6 +484,12 @@ export default function TripDetailScreen() {
                   <Text style={styles.expensesBtnText}>Trip Expenses</Text>
                   <Ionicons name="chevron-forward" size={16} color={Colors.ocean} />
                 </TouchableOpacity>
+              )}
+
+              {/* People sharing their location with you on this trip. Renders
+                  nothing when nobody is. */}
+              {(isOrganizer || isParticipant) && (
+                <LiveLocationList shares={incomingShares.shares} />
               )}
 
               {/* Live location — members only, and only with people they pick. */}
