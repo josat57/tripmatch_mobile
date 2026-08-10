@@ -1,13 +1,19 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet,
-  ActivityIndicator, Alert, Modal, TextInput,
+  ActivityIndicator, Alert, Modal, TextInput, Image,
 } from 'react-native';
 
 import { Stack, useLocalSearchParams, router, useNavigation } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Trips, Users, Feed, TripComments, Payments } from '../../src/api/api';
 import PaymentWebView from '../../src/components/PaymentWebView';
+import LocationShareSheet from '../../src/components/LocationShareSheet';
+import LocationSharingBanner from '../../src/components/LocationSharingBanner';
+import LiveLocationList from '../../src/components/LiveLocationList';
+import LocationLinkButton from '../../src/components/LocationLinkButton';
+import { useLocationSharing } from '../../src/hooks/useLocationSharing';
+import { useIncomingShares } from '../../src/hooks/useIncomingShares';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { Colors, Fonts } from '../../src/theme';
 
@@ -63,6 +69,11 @@ export default function TripDetailScreen() {
   const [acting, setActing]         = useState<Set<string>>(new Set());
   const [isLiked, setIsLiked]       = useState(false);
   const [liking, setLiking]         = useState(false);
+
+  // Live location sharing
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
+  const locationSharing = useLocationSharing();
+  const incomingShares = useIncomingShares(id);
 
   // Review state
   const [reviewVisible, setReviewVisible]       = useState(false);
@@ -278,6 +289,17 @@ export default function TripDetailScreen() {
   const tripEnded = trip.endDate ? new Date(trip.endDate) < new Date() : false;
   const canReview = isParticipant && !isOrganizer && tripEnded && !reviewDone;
 
+  // People this user could share their location with: everyone on the trip
+  // except themselves. Being listed here is not consent — the sheet requires an
+  // explicit per-person choice, and the server re-checks membership and blocks.
+  const shareCandidates = [
+    ...(trip.organizer ? [trip.organizer] : []),
+    ...(trip.participants ?? []),
+  ].filter(
+    (person, index, all) =>
+      person._id !== user?._id && all.findIndex((p) => p._id === person._id) === index,
+  );
+
   const start = trip.startDate
     ? new Date(trip.startDate).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
     : null;
@@ -333,6 +355,22 @@ export default function TripDetailScreen() {
             </TouchableOpacity>
           ))}
         </View>
+
+        {/* Pinned above the tabs so it stays visible whichever tab is open —
+            a forgotten share is the failure mode this feature must avoid. */}
+        {locationSharing.isSharing && (
+          <>
+            <LocationSharingBanner
+              viewerCount={locationSharing.activeShare?.viewers.length ?? 0}
+              secondsRemaining={locationSharing.secondsRemaining}
+              onStop={locationSharing.stopSharing}
+            />
+            {/* Off-platform sharing only makes sense once a share exists. */}
+            {locationSharing.activeShare && (
+              <LocationLinkButton shareId={locationSharing.activeShare._id} />
+            )}
+          </>
+        )}
 
         <ScrollView contentContainerStyle={styles.content}>
           {/* ── INFO ── */}
@@ -452,6 +490,25 @@ export default function TripDetailScreen() {
                   <Ionicons name="wallet-outline" size={18} color={Colors.ocean} />
                   <Text style={styles.expensesBtnText}>Trip Expenses</Text>
                   <Ionicons name="chevron-forward" size={16} color={Colors.ocean} />
+                </TouchableOpacity>
+              )}
+
+              {/* People sharing their location with you on this trip. Renders
+                  nothing when nobody is. */}
+              {(isOrganizer || isParticipant) && (
+                <LiveLocationList shares={incomingShares.shares} />
+              )}
+
+              {/* Live location — members only, and only with people they pick. */}
+              {(isOrganizer || isParticipant) && !locationSharing.isSharing && (
+                <TouchableOpacity
+                  style={styles.shareLocationBtn}
+                  onPress={() => setShareSheetOpen(true)}
+                  accessibilityLabel="Share your live location with trip members"
+                >
+                  <Ionicons name="navigate-outline" size={18} color={Colors.primaryDark} />
+                  <Text style={styles.shareLocationBtnText}>Share my live location</Text>
+                  <Ionicons name="chevron-forward" size={16} color={Colors.primaryDark} />
                 </TouchableOpacity>
               )}
 
@@ -816,6 +873,24 @@ export default function TripDetailScreen() {
           }}
         />
       )}
+
+      <LocationShareSheet
+        visible={shareSheetOpen}
+        onClose={() => setShareSheetOpen(false)}
+        candidates={shareCandidates}
+        isStarting={locationSharing.isStarting}
+        error={locationSharing.error}
+        onConfirm={async ({ viewerIds, durationMinutes, precision }) => {
+          const share = await locationSharing.startSharing({
+            tripId: id!,
+            viewerIds,
+            durationMinutes,
+            precision,
+          });
+          // Leave the sheet open on failure so the error stays visible.
+          if (share) setShareSheetOpen(false);
+        }}
+      />
     </>
   );
 }
@@ -934,6 +1009,24 @@ const styles = StyleSheet.create({
     borderColor: Colors.border,
   },
   expensesBtnText: { flex: 1, fontSize: 15, fontFamily: Fonts.bodySemiBold, color: Colors.ocean },
+  shareLocationBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 12,
+    backgroundColor: Colors.bgCard,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+  },
+  shareLocationBtnText: {
+    flex: 1,
+    fontSize: 15,
+    fontFamily: Fonts.bodySemiBold,
+    color: Colors.primaryDark,
+  },
   joinBtn: {
     marginTop: 24,
     backgroundColor: Colors.primary,

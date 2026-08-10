@@ -1,7 +1,20 @@
 {
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    // Expo's base sets lib: ["DOM", "ESNext"]. In a React Native app the DOM
+    // globals are a hazard: a component used without importing it resolves to
+    // the browser global of the same name instead of erroring. That is how
+    // eleven `<Image />` call sites shipped without importing Image from
+    // react-native — TypeScript silently bound them to HTMLImageElement, while
+    // at runtime React Native has no global Image (it polyfills fetch, URL,
+    // WebSocket and friends, but not Image), so each was a latent
+    // ReferenceError behind a falsy guard.
+    //
+    // `Location` and `Notification` are the same trap waiting to happen.
+    // Dropping DOM makes a missing import fail loudly and immediately.
+    // Verified: the project typechecks clean without it.
+    "lib": ["ESNext"]
   },
   "include": [
     "**/*.ts",
