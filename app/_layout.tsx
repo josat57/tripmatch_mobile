@@ -250,6 +250,9 @@ function RootLayout() {
         <Stack.Screen name="profile/bucket-list"   options={{ headerShown: true, title: 'Bucket List' }} />
         <Stack.Screen name="profile/settings"      options={{ headerShown: true, title: 'Settings' }} />
         <Stack.Screen name="trips/[id]/expenses"   options={{ headerShown: true, title: 'Expenses' }} />
+        <Stack.Screen name="ai-planner"            options={{ headerShown: true, title: 'Trip Curator' }} />
+        <Stack.Screen name="alerts"                options={{ headerShown: true, title: 'Trip Alerts' }} />
+        <Stack.Screen name="profile/pro-subscription" options={{ headerShown: true, title: 'TripMatch Pro' }} />
       </Stack>
 
       {!startupDone && <StartupOverlay onDone={() => setStartupDone(true)} />}

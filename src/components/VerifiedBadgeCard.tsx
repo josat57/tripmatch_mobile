@@ -206,6 +206,9 @@ export default function VerifiedBadgeCard() {
           txRef={checkoutData.txRef}
           customer={checkoutData.customer}
           meta={checkoutData.meta}
+          title="Verified Badge"
+          // Stripe grants via its webhook; Flutterwave is confirmed here too.
+          onVerify={checkoutData.provider === 'flutterwave' ? Payments.verifyBadge : undefined}
           onClose={() => {
             setShowWebView(false);
             setCheckoutData(null);

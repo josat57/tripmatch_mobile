@@ -1,8 +1,12 @@
 import axios from 'axios';
 import * as SecureStore from 'expo-secure-store';
 
+import type { ActionCard, ChatResponse, Opener, SavedIntent } from '../components/ai/types';
+
 const DEFAULT_HOST = 'https://api.tripmatch.online';
 const BASE_URL = process.env.EXPO_PUBLIC_API_URL ?? `${DEFAULT_HOST}/api`;
+// Exported for screens that load server pages directly (e.g. hosted checkout).
+export const API_BASE_URL = BASE_URL;
 
 const tokenStore = {
   getAccessToken: () => SecureStore.getItemAsync('accessToken'),
@@ -440,23 +444,110 @@ export const Feed = {
   },
 };
 
-// ── AI Trip Planning ──────────────────────────────────────────────────────────
+// ── AI Trip Curator ───────────────────────────────────────────────────────────
+// Agentic curator: the server owns the thread (pass back the conversationId it
+// returns) and replies with action cards the user confirms. Contract types live
+// in src/components/ai/types.ts (mirrors the web client).
 export const AI = {
+  // One curator turn. LLM + tool calls can take a while, so allow longer than
+  // the default 15s client timeout.
   chat: async (message: string, conversationId?: string) => {
-    const res = await api.post('/ai/chat', { message, conversationId });
-    return unwrap(res) as { message?: string; conversationId?: string; suggestions?: string[] };
+    const res = await api.post('/ai/chat', { message, conversationId }, { timeout: 60000 });
+    return unwrap(res) as ChatResponse;
+  },
+  // Personalised greeting + starter prompts (no LLM — instant).
+  getOpener: async () => {
+    const res = await api.get('/ai/opener');
+    return unwrap(res) as Opener;
   },
   getConversations: async () => {
     const res = await api.get('/ai/conversations');
-    return unwrap(res);
+    return unwrap(res) as { _id: string; title?: string; lastMessageAt?: string }[];
   },
   getConversation: async (id: string) => {
     const res = await api.get(`/ai/conversations/${id}`);
     return unwrap(res);
   },
-  generateTrip: async (prompt: string) => {
-    const res = await api.post('/ai/generate-trip', { prompt });
+  // Confirm an action card by calling the real REST endpoint it points at. Card
+  // endpoints are absolute ("/api/..."); our client already targets /api.
+  executeCard: async (card: Pick<ActionCard, 'method' | 'endpoint' | 'payload'>) => {
+    const res = await api.request({
+      method: (card.method || 'POST').toLowerCase(),
+      url: card.endpoint.replace(/^\/api(?=\/)/, ''),
+      data: card.payload ?? {},
+    });
     return unwrap(res);
+  },
+  // Trip alerts ("notify me when a matching trip is posted").
+  listIntents: async () => {
+    const res = await api.get('/ai/intents');
+    return (unwrap(res) ?? []) as SavedIntent[];
+  },
+  deleteIntent: async (id: string) => {
+    await api.delete(`/ai/intents/${id}`);
+  },
+  // One-shot trip template (no tools).
+  generateTrip: async (preferences: { destination?: string; duration?: string; budget?: string; style?: string[] }) => {
+    const res = await api.post('/ai/generate-trip', preferences, { timeout: 60000 });
+    return unwrap(res);
+  },
+};
+
+// ── Pro subscription ──────────────────────────────────────────────────────────
+export interface ProPriceQuote {
+  provider: 'stripe' | 'flutterwave';
+  currency: string;
+  amount: number; // major units
+  periodDays: number;
+  label: string; // "₦15,000"
+  priceLabel: string; // "₦15,000/mo"
+}
+
+// /subscriptions/create returns a Stripe hosted Checkout URL or Flutterwave
+// inline params (with a paymentPlan in recurring mode).
+export type SubscriptionCheckout =
+  | { provider: 'stripe'; checkoutUrl: string }
+  | {
+      provider: 'flutterwave';
+      mode: 'one_off' | 'recurring';
+      publicKey: string;
+      txRef: string;
+      amount: number;
+      currency: string;
+      customer: { email: string; name: string };
+      meta: Record<string, string>;
+      paymentPlan?: string | number;
+    };
+
+export interface SubscriptionStatus {
+  plan: string;
+  subscriptionStatus: string;
+  isPro: boolean;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+}
+
+export const Subscriptions = {
+  getStatus: async () => {
+    const res = await api.get('/subscriptions/status');
+    return unwrap(res) as SubscriptionStatus;
+  },
+  getPrice: async () => {
+    const res = await api.get('/subscriptions/price');
+    return unwrap(res) as ProPriceQuote;
+  },
+  create: async () => {
+    const res = await api.post('/subscriptions/create');
+    return unwrap(res) as SubscriptionCheckout;
+  },
+  // Flutterwave: confirm the payment (the webhook is authoritative either way).
+  flwVerify: async (transactionId: string) => {
+    const res = await api.post('/subscriptions/flw/verify', { transactionId });
+    return unwrap(res);
+  },
+  cancel: async () => {
+    const res = await api.post('/subscriptions/cancel');
+    return unwrap(res) as { currentPeriodEnd?: string | null };
   },
 };
 
@@ -505,7 +596,7 @@ export const Payments = {
     return unwrap(res);
   },
   getBadgeStatus: async () => {
-    const res = await api.get('/kyc/badge');
+    const res = await api.get('/payments/badge-status');
     return unwrap(res) as { active: boolean; tier: string; activatedAt: string | null };
   },
 };

@@ -1,181 +1,227 @@
-import { useEffect, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, Modal } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native';
 import { Stack } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Payments } from '../../src/api/api';
+import {
+  Subscriptions, type ProPriceQuote, type SubscriptionCheckout, type SubscriptionStatus,
+} from '../../src/api/api';
 import { Colors, Fonts } from '../../src/theme';
 import PaymentWebView from '../../src/components/PaymentWebView';
 
-interface ProPlan {
-  name: string;
-  price: number;
-  benefits: string[];
-  icon: string;
-}
-
-const PRO_PLANS: ProPlan[] = [
-  {
-    name: 'Monthly',
-    price: 2000, // $20 in cents
-    benefits: [
-      'Unlimited trip creation',
-      'Advanced trip analytics',
-      'Priority member badge',
-      'Advanced messaging features',
-      'Direct support access',
-    ],
-    icon: 'calendar-month',
-  },
+// Mirrors Subscription.PLANS.pro on the API.
+const PRO_BENEFITS = [
+  'Unlimited daily matches',
+  'Unlimited conversations',
+  'Advanced match filters',
+  'Priority ranking for your trips',
+  'Read receipts',
 ];
 
-export default function ProSubscriptionScreen() {
-  const [loading, setLoading] = useState(true);
-  const [isSubscribed, setIsSubscribed] = useState(false);
-  const [showPayment, setShowPayment] = useState(false);
-  const [paymentCheckout, setPaymentCheckout] = useState<any>(null);
+const fmtDate = (d?: string | null) =>
+  d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null;
 
-  useEffect(() => {
-    loadSubscriptionStatus();
+const apiMessage = (e: unknown, fallback: string) =>
+  (e as { response?: { data?: { message?: string } } })?.response?.data?.message ?? fallback;
+
+// After checkout the webhook may land a moment later — poll briefly for Pro.
+const CONFIRM_ATTEMPTS = 4;
+const CONFIRM_DELAY_MS = 2500;
+const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+export default function ProSubscriptionScreen() {
+  const [status, setStatus] = useState<SubscriptionStatus | null>(null);
+  const [quote, setQuote] = useState<ProPriceQuote | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [starting, setStarting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [checkout, setCheckout] = useState<SubscriptionCheckout | null>(null);
+
+  const load = useCallback(async () => {
+    const [s, q] = await Promise.allSettled([Subscriptions.getStatus(), Subscriptions.getPrice()]);
+    if (s.status === 'fulfilled') setStatus(s.value);
+    if (q.status === 'fulfilled') setQuote(q.value);
+    setLoading(false);
+    return s.status === 'fulfilled' ? s.value : null;
   }, []);
 
-  const loadSubscriptionStatus = async () => {
+  useEffect(() => { load(); }, [load]);
+
+  const subscribe = async () => {
+    if (starting) return;
+    setStarting(true);
     try {
-      // In production, you'd have an endpoint to check subscription status
-      // For now, we assume user is not subscribed
-      setIsSubscribed(false);
-    } catch {
-      setIsSubscribed(false);
+      setCheckout(await Subscriptions.create());
+    } catch (e) {
+      Alert.alert('Could not start checkout', apiMessage(e, 'Please try again in a moment.'));
     } finally {
-      setLoading(false);
+      setStarting(false);
     }
   };
 
-  const handlePurchase = async () => {
+  const onPaid = async () => {
+    setCheckout(null);
+    setConfirming(true);
     try {
-      const checkout = await Payments.createIntent(
-        PRO_PLANS[0].price,
-        'pro_subscription',
-        { plan: 'monthly' }
-      );
-      setPaymentCheckout(checkout);
-      setShowPayment(true);
-    } catch (err) {
-      Alert.alert(
-        'Error',
-        (err as any)?.response?.data?.message ?? 'Could not initiate subscription. Please try again.'
-      );
+      for (let i = 0; i < CONFIRM_ATTEMPTS; i += 1) {
+        const s = await load();
+        if (s?.isPro) {
+          Alert.alert("You're Pro! 🎉", 'Your Pro benefits are unlocked.');
+          return;
+        }
+        await wait(CONFIRM_DELAY_MS);
+      }
+      Alert.alert('Payment received', "We're still confirming it — Pro will switch on in a moment.");
+    } finally {
+      setConfirming(false);
     }
+  };
+
+  const cancel = () => {
+    Alert.alert(
+      'Cancel Pro?',
+      `Your subscription won't renew. You keep Pro until ${fmtDate(status?.currentPeriodEnd) ?? 'the end of this period'}.`,
+      [
+        { text: 'Keep Pro', style: 'cancel' },
+        {
+          text: 'Cancel renewal',
+          style: 'destructive',
+          onPress: async () => {
+            setCancelling(true);
+            try {
+              await Subscriptions.cancel();
+              await load();
+            } catch (e) {
+              Alert.alert('Could not cancel', apiMessage(e, 'Please try again.'));
+            } finally {
+              setCancelling(false);
+            }
+          },
+        },
+      ],
+    );
   };
 
   if (loading) {
     return (
       <>
         <Stack.Screen options={{ title: 'TripMatch Pro' }} />
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={Colors.primary} />
-        </View>
+        <View style={styles.center}><ActivityIndicator size="large" color={Colors.primary} /></View>
       </>
     );
   }
+
+  const isPro = status?.isPro === true;
+  const periodEnd = fmtDate(status?.currentPeriodEnd);
+  const per = quote ? (quote.periodDays === 30 ? 'month' : `${quote.periodDays} days`) : 'month';
 
   return (
     <>
       <Stack.Screen options={{ title: 'TripMatch Pro' }} />
       <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {/* Header */}
         <View style={styles.header}>
-          <Ionicons name="star" size={48} color={Colors.primary} />
+          <Ionicons name="star" size={44} color={Colors.primary} />
           <Text style={styles.title}>TripMatch Pro</Text>
-          <Text style={styles.subtitle}>Unlock premium features and grow your travel network</Text>
+          <Text style={styles.subtitle}>Unlimited matching and priority visibility for your trips</Text>
         </View>
 
-        {/* Current Status */}
-        {isSubscribed ? (
+        {isPro && (
           <View style={styles.statusCard}>
             <Ionicons name="checkmark-circle" size={24} color={Colors.forest} />
-            <Text style={styles.statusText}>You are a TripMatch Pro member</Text>
-          </View>
-        ) : (
-          <View style={styles.upgradeCard}>
-            <Text style={styles.upgradeText}>Upgrade to Pro and unlock premium features</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.statusTitle}>You&apos;re a Pro member</Text>
+              {!!periodEnd && (
+                <Text style={styles.statusText}>
+                  {status?.cancelAtPeriodEnd ? `Active until ${periodEnd} · won't renew` : `Renews or ends on ${periodEnd}`}
+                </Text>
+              )}
+            </View>
           </View>
         )}
 
-        {/* Plans */}
-        {PRO_PLANS.map((plan, idx) => (
-          <View key={idx} style={styles.planCard}>
-            <View style={styles.planHeader}>
-              <Text style={styles.planName}>{plan.name}</Text>
-              <Text style={styles.planPrice}>${plan.price / 100}/month</Text>
-            </View>
-
-            <View style={styles.benefitsList}>
-              {plan.benefits.map((benefit, bidx) => (
-                <View key={bidx} style={styles.benefitItem}>
-                  <Ionicons name="checkmark" size={18} color={Colors.forest} />
-                  <Text style={styles.benefitText}>{benefit}</Text>
-                </View>
-              ))}
-            </View>
-
-            {!isSubscribed && (
-              <TouchableOpacity
-                style={styles.purchaseBtn}
-                onPress={handlePurchase}
-                accessibilityLabel="Subscribe to TripMatch Pro"
-              >
-                <Text style={styles.purchaseBtnText}>Subscribe Now</Text>
-              </TouchableOpacity>
-            )}
-
-            {isSubscribed && (
-              <View style={styles.subscribedBadge}>
-                <Ionicons name="checkmark-circle" size={18} color={Colors.forest} />
-                <Text style={styles.subscribedText}>Active Subscription</Text>
-              </View>
+        <View style={styles.planCard}>
+          <View style={styles.planHeader}>
+            <Text style={styles.planName}>Pro</Text>
+            {quote ? (
+              <Text style={styles.planPrice}>
+                {quote.label}<Text style={styles.planPer}> / {per}</Text>
+              </Text>
+            ) : (
+              <Text style={styles.planPer}>Price shown at checkout</Text>
             )}
           </View>
-        ))}
 
-        {/* FAQ Section */}
+          <View style={styles.benefitsList}>
+            {PRO_BENEFITS.map((b) => (
+              <View key={b} style={styles.benefitItem}>
+                <Ionicons name="checkmark" size={18} color={Colors.forest} />
+                <Text style={styles.benefitText}>{b}</Text>
+              </View>
+            ))}
+          </View>
+
+          {!isPro && (
+            <TouchableOpacity
+              style={[styles.primaryBtn, (starting || confirming) && styles.disabled]}
+              onPress={subscribe}
+              disabled={starting || confirming}
+              accessibilityLabel="Subscribe to TripMatch Pro"
+            >
+              {starting || confirming
+                ? <ActivityIndicator color={Colors.white} />
+                : <Text style={styles.primaryBtnText}>{quote ? `Get Pro — ${quote.priceLabel}` : 'Get Pro'}</Text>}
+            </TouchableOpacity>
+          )}
+
+          {isPro && !status?.cancelAtPeriodEnd && (
+            <TouchableOpacity style={styles.secondaryBtn} onPress={cancel} disabled={cancelling}>
+              {cancelling
+                ? <ActivityIndicator color={Colors.textMuted} />
+                : <Text style={styles.secondaryBtnText}>Cancel renewal</Text>}
+            </TouchableOpacity>
+          )}
+        </View>
+
         <View style={styles.faqSection}>
-          <Text style={styles.faqTitle}>Frequently Asked Questions</Text>
-
+          <Text style={styles.faqTitle}>Questions</Text>
           <View style={styles.faqItem}>
             <Text style={styles.faqQ}>Can I cancel anytime?</Text>
-            <Text style={styles.faqA}>Yes, you can cancel your subscription at any time from your account settings.</Text>
+            <Text style={styles.faqA}>Yes. Cancelling stops renewal and you keep Pro until the end of the period you paid for.</Text>
           </View>
-
           <View style={styles.faqItem}>
-            <Text style={styles.faqQ}>What payment methods do you accept?</Text>
-            <Text style={styles.faqA}>We accept all major credit cards via Stripe, as well as local payment methods through Flutterwave in supported regions.</Text>
-          </View>
-
-          <View style={styles.faqItem}>
-            <Text style={styles.faqQ}>Do you offer refunds?</Text>
-            <Text style={styles.faqA}>Subscriptions are billed monthly and renew automatically. We offer a 7-day money-back guarantee.</Text>
+            <Text style={styles.faqQ}>How do I pay?</Text>
+            <Text style={styles.faqA}>
+              Checkout is secure and in your local currency where supported — by card, or local options such as bank transfer
+              for one-off payments. Automatic renewals are charged to a card.
+            </Text>
           </View>
         </View>
       </ScrollView>
 
-      {/* Payment WebView */}
-      {paymentCheckout && (
+      {checkout?.provider === 'stripe' && (
         <PaymentWebView
-          visible={showPayment}
-          provider="stripe"
-          amount={Math.round(paymentCheckout.amount / 100)}
-          currency="USD"
-          clientSecret={paymentCheckout.clientSecret}
-          onClose={() => {
-            setShowPayment(false);
-            setPaymentCheckout(null);
-          }}
-          onSuccess={() => {
-            setShowPayment(false);
-            setPaymentCheckout(null);
-            setIsSubscribed(true);
-            Alert.alert('Success', 'Welcome to TripMatch Pro! Enjoy premium features.');
-          }}
+          visible
+          title="TripMatch Pro"
+          checkoutUrl={checkout.checkoutUrl}
+          onClose={() => setCheckout(null)}
+          onSuccess={onPaid}
+        />
+      )}
+      {checkout?.provider === 'flutterwave' && (
+        <PaymentWebView
+          visible
+          title="TripMatch Pro"
+          provider="flutterwave"
+          amount={checkout.amount}
+          currency={checkout.currency}
+          publicKey={checkout.publicKey}
+          txRef={checkout.txRef}
+          customer={checkout.customer}
+          meta={checkout.meta}
+          paymentPlan={checkout.paymentPlan}
+          onVerify={Subscriptions.flwVerify}
+          onClose={() => setCheckout(null)}
+          onSuccess={onPaid}
         />
       )}
     </>
@@ -185,25 +231,10 @@ export default function ProSubscriptionScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.mist },
   content: { padding: 20, paddingBottom: 40 },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  header: {
-    alignItems: 'center',
-    marginBottom: 28,
-    paddingTop: 12,
-  },
-  title: {
-    fontSize: 28,
-    fontFamily: Fonts.heading,
-    color: Colors.textDark,
-    marginTop: 12,
-  },
-  subtitle: {
-    fontSize: 14,
-    fontFamily: Fonts.body,
-    color: Colors.textMuted,
-    marginTop: 8,
-    textAlign: 'center',
-  },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: Colors.mist },
+  header: { alignItems: 'center', marginBottom: 24, paddingTop: 12 },
+  title: { fontSize: 28, fontFamily: Fonts.heading, color: Colors.textDark, marginTop: 12 },
+  subtitle: { fontSize: 14, fontFamily: Fonts.body, color: Colors.textMuted, marginTop: 8, textAlign: 'center' },
   statusCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -215,24 +246,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.forest,
   },
-  statusText: {
-    fontSize: 14,
-    fontFamily: Fonts.bodyBold,
-    color: Colors.forest,
-  },
-  upgradeCard: {
-    backgroundColor: Colors.primaryLight,
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 20,
-    opacity: 0.15,
-  },
-  upgradeText: {
-    fontSize: 14,
-    fontFamily: Fonts.body,
-    color: Colors.primary,
-    textAlign: 'center',
-  },
+  statusTitle: { fontSize: 14, fontFamily: Fonts.bodyBold, color: Colors.forest },
+  statusText: { fontSize: 12, fontFamily: Fonts.body, color: Colors.textMuted, marginTop: 2 },
   planCard: {
     backgroundColor: Colors.white,
     borderRadius: 16,
@@ -241,69 +256,35 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     borderColor: Colors.primary,
   },
-  planHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  planName: {
-    fontSize: 18,
-    fontFamily: Fonts.heading,
-    color: Colors.textDark,
-  },
-  planPrice: {
-    fontSize: 20,
-    fontFamily: Fonts.heading,
-    color: Colors.primary,
-  },
+  planHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 16 },
+  planName: { fontSize: 18, fontFamily: Fonts.heading, color: Colors.textDark },
+  planPrice: { fontSize: 22, fontFamily: Fonts.heading, color: Colors.primaryDark },
+  planPer: { fontSize: 13, fontFamily: Fonts.body, color: Colors.textMuted },
   benefitsList: { marginBottom: 20, gap: 12 },
-  benefitItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  benefitText: {
-    fontSize: 13,
-    fontFamily: Fonts.body,
-    color: Colors.textDark,
-    flex: 1,
-  },
-  purchaseBtn: {
+  benefitItem: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  benefitText: { fontSize: 13, fontFamily: Fonts.body, color: Colors.textDark, flex: 1 },
+  primaryBtn: {
     backgroundColor: Colors.primary,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
-  },
-  purchaseBtnText: {
-    fontSize: 15,
-    fontFamily: Fonts.bodyBold,
-    color: Colors.white,
-  },
-  subscribedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    minHeight: 48,
     justifyContent: 'center',
-    gap: 8,
-    paddingVertical: 12,
+  },
+  primaryBtnText: { fontSize: 15, fontFamily: Fonts.bodyBold, color: Colors.white },
+  secondaryBtn: {
     borderRadius: 12,
-    backgroundColor: Colors.forest,
-    opacity: 0.1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: Colors.border,
+    minHeight: 44,
+    justifyContent: 'center',
   },
-  subscribedText: {
-    fontSize: 14,
-    fontFamily: Fonts.bodyBold,
-    color: Colors.forest,
-  },
-  faqSection: {
-    marginTop: 12,
-  },
-  faqTitle: {
-    fontSize: 16,
-    fontFamily: Fonts.heading,
-    color: Colors.textDark,
-    marginBottom: 16,
-  },
+  secondaryBtnText: { fontSize: 14, fontFamily: Fonts.bodySemiBold, color: Colors.textMuted },
+  disabled: { opacity: 0.6 },
+  faqSection: { marginTop: 4 },
+  faqTitle: { fontSize: 16, fontFamily: Fonts.heading, color: Colors.textDark, marginBottom: 12 },
   faqItem: {
     backgroundColor: Colors.white,
     borderRadius: 12,
@@ -312,16 +293,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  faqQ: {
-    fontSize: 13,
-    fontFamily: Fonts.bodyBold,
-    color: Colors.textDark,
-    marginBottom: 6,
-  },
-  faqA: {
-    fontSize: 12,
-    fontFamily: Fonts.body,
-    color: Colors.textMuted,
-    lineHeight: 18,
-  },
+  faqQ: { fontSize: 13, fontFamily: Fonts.bodyBold, color: Colors.textDark, marginBottom: 6 },
+  faqA: { fontSize: 12, fontFamily: Fonts.body, color: Colors.textMuted, lineHeight: 18 },
 });

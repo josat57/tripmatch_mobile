@@ -1,153 +1,195 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { View, Modal, TouchableOpacity, Text, StyleSheet, ActivityIndicator, Alert } from 'react-native';
-import * as Linking from 'expo-linking';
-import { Payments } from '../api/api';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
+import { Ionicons } from '@expo/vector-icons';
+import { API_BASE_URL } from '../api/api';
 import { Colors, Fonts } from '../theme';
 
 interface PaymentWebViewProps {
   visible: boolean;
-  provider: 'stripe' | 'flutterwave';
-  amount: number;
-  currency: string;
-  clientSecret?: string;
-  publicKey?: string;
+  onClose: () => void;
+  /** Payment completed (and verified, when `onVerify` is given). */
+  onSuccess: () => void;
+  title?: string;
+
+  /**
+   * Stripe hosted Checkout (Pro subscription). Loaded directly; completion is
+   * detected from the redirect to the success/cancel URL.
+   */
+  checkoutUrl?: string;
+
+  /** Otherwise: our hosted checkout page (/api/payments/checkout) with these params. */
+  provider?: 'stripe' | 'flutterwave';
+  amount?: number; // major units
+  currency?: string;
+  clientSecret?: string; // Stripe PaymentIntent
+  publicKey?: string; // Flutterwave
   txRef?: string;
   customer?: { email: string; name: string };
   meta?: Record<string, string>;
-  onClose: () => void;
-  onSuccess: () => void;
+  paymentPlan?: string | number; // Flutterwave recurring (enrols the card)
+
+  /**
+   * Confirm a completed payment server-side with the provider transaction id
+   * (e.g. Payments.verifyBadge, Subscriptions.flwVerify). The webhook is the
+   * authoritative grant, so a failure here is reported but not fatal.
+   */
+  onVerify?: (transactionId: string) => Promise<unknown>;
 }
 
-export default function PaymentWebView({
-  visible,
-  provider,
-  amount,
-  currency,
-  clientSecret,
-  publicKey,
-  txRef,
-  customer,
-  meta,
-  onClose,
-  onSuccess,
-}: PaymentWebViewProps) {
-  const [processing, setProcessing] = useState(false);
+type PageMessage =
+  | { type: 'payment_success'; transactionId?: string | number }
+  | { type: 'payment_error'; message?: string }
+  | { type: 'payment_close' };
 
-  const getPaymentPageUrl = () => {
-    const baseUrl = process.env.EXPO_PUBLIC_API_URL?.replace('/api', '') ?? 'https://api.tripmatch.online';
+// Stripe Checkout redirects here when done (see the API's subscription routes).
+const STRIPE_SUCCESS = 'upgraded=true';
+const STRIPE_CANCEL = 'upgrade_cancelled=true';
+
+/**
+ * In-app payment sheet. Loads the provider checkout in a WebView and listens
+ * for the page's postMessage events (our hosted page emits payment_success /
+ * payment_error / payment_close), so the app knows when to verify and refresh.
+ */
+export default function PaymentWebView(props: PaymentWebViewProps) {
+  const { visible, onClose, onSuccess, onVerify, checkoutUrl, title } = props;
+  const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const uri = useMemo(() => {
+    if (checkoutUrl) return checkoutUrl;
     const params = new URLSearchParams({
-      provider,
-      amount: String(amount),
-      currency,
-      clientSecret: clientSecret || '',
-      publicKey: publicKey || '',
-      txRef: txRef || '',
-      customer: JSON.stringify(customer || {}),
-      meta: JSON.stringify(meta || {}),
+      provider: props.provider ?? 'stripe',
+      amount: String(props.amount ?? ''),
+      currency: props.currency ?? 'USD',
+      clientSecret: props.clientSecret ?? '',
+      publicKey: props.publicKey ?? '',
+      txRef: props.txRef ?? '',
+      customer: JSON.stringify(props.customer ?? {}),
+      meta: JSON.stringify(props.meta ?? {}),
     });
-    return `${baseUrl}/payment/checkout?${params.toString()}`;
-  };
+    if (props.paymentPlan != null && props.paymentPlan !== '') params.set('paymentPlan', String(props.paymentPlan));
+    return `${API_BASE_URL}/payments/checkout?${params.toString()}`;
+  }, [checkoutUrl, props.provider, props.amount, props.currency, props.clientSecret, props.publicKey,
+    props.txRef, props.customer, props.meta, props.paymentPlan]);
 
-  const handlePaymentSuccess = async (transactionId: string) => {
-    setProcessing(true);
-    try {
-      if (provider === 'flutterwave') {
-        await Payments.verifyBadge(transactionId);
+  const complete = async (transactionId?: string) => {
+    if (onVerify && transactionId) {
+      setVerifying(true);
+      try {
+        await onVerify(transactionId);
+      } catch {
+        Alert.alert(
+          'Payment received',
+          "We're still confirming your payment. It will show on your account in a moment.",
+        );
+      } finally {
+        setVerifying(false);
       }
-      onSuccess();
-      onClose();
-    } catch (error) {
-      Alert.alert(
-        'Verification Failed',
-        'Payment may still be processed. Please check your badge status in a moment.',
-        [{ text: 'OK', onPress: onClose }]
-      );
-    } finally {
-      setProcessing(false);
     }
+    onSuccess();
   };
 
-  const openPayment = async () => {
+  const onMessage = (event: WebViewMessageEvent) => {
+    let msg: PageMessage;
     try {
-      const url = getPaymentPageUrl();
-      const canOpen = await Linking.canOpenURL(url);
-      if (canOpen) {
-        await Linking.openURL(url);
-      }
-      onClose();
-    } catch (error) {
-      Alert.alert('Error', 'Could not open payment page.');
+      msg = JSON.parse(event.nativeEvent.data) as PageMessage;
+    } catch {
+      return;
+    }
+    if (msg.type === 'payment_success') {
+      complete(msg.transactionId != null ? String(msg.transactionId) : undefined);
+    } else if (msg.type === 'payment_error') {
+      setError(msg.message || 'Payment was not successful. Please try again.');
+    } else if (msg.type === 'payment_close') {
       onClose();
     }
   };
 
-  useEffect(() => {
-    if (visible) {
-      openPayment();
-    }
-  }, [visible]);
+  // Stripe hosted Checkout finishes by redirecting to our web app; intercept
+  // that instead of loading the site inside the sheet.
+  const onShouldStartLoad = (req: ShouldStartLoadRequest) => {
+    if (!checkoutUrl) return true;
+    if (req.url.includes(STRIPE_SUCCESS)) { complete(); return false; }
+    if (req.url.includes(STRIPE_CANCEL)) { onClose(); return false; }
+    return true;
+  };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.container}>
-          <Text style={styles.title}>
-            {provider === 'stripe' ? 'Pay with Card' : 'Pay with Flutterwave'}
-          </Text>
-          <Text style={styles.subtitle}>
-            Opening payment page in your browser...
-          </Text>
-          <ActivityIndicator size="large" color={Colors.primary} style={styles.loader} />
-          <TouchableOpacity style={styles.closeBtn} onPress={onClose} disabled={processing}>
-            <Text style={styles.closeBtnText}>Cancel</Text>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <Text style={styles.title}>{title ?? 'Secure checkout'}</Text>
+          <TouchableOpacity onPress={onClose} disabled={verifying} accessibilityLabel="Close checkout" style={styles.closeBtn}>
+            <Ionicons name="close" size={22} color={Colors.textDark} />
           </TouchableOpacity>
         </View>
+
+        {!!error && (
+          <View style={styles.errorBar}>
+            <Ionicons name="alert-circle-outline" size={16} color={Colors.error} />
+            <Text style={styles.errorText}>{error}</Text>
+          </View>
+        )}
+
+        {visible && (
+          <WebView
+            source={{ uri }}
+            onMessage={onMessage}
+            onShouldStartLoadWithRequest={onShouldStartLoad}
+            onLoadStart={() => { setLoading(true); setError(null); }}
+            onLoadEnd={() => setLoading(false)}
+            onError={() => { setLoading(false); setError('Could not load the payment page. Check your connection and try again.'); }}
+            javaScriptEnabled
+            domStorageEnabled
+            setSupportMultipleWindows={false}
+            style={styles.webview}
+          />
+        )}
+
+        {(loading || verifying) && (
+          <View style={styles.overlay} pointerEvents="none">
+            <ActivityIndicator size="large" color={Colors.primary} />
+            {verifying && <Text style={styles.overlayText}>Confirming your payment…</Text>}
+          </View>
+        )}
       </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.white },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderLight,
+  },
+  title: { fontSize: 16, fontFamily: Fonts.heading, color: Colors.textDark },
+  closeBtn: { padding: 4 },
+  errorBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.errorBg,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  errorText: { flex: 1, fontSize: 13, fontFamily: Fonts.body, color: Colors.error },
+  webview: { flex: 1 },
   overlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    ...StyleSheet.absoluteFill,
+    top: 56,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    gap: 12,
   },
-  container: {
-    backgroundColor: Colors.white,
-    borderRadius: 16,
-    padding: 24,
-    alignItems: 'center',
-    width: '80%',
-    maxWidth: 300,
-  },
-  title: {
-    fontSize: 18,
-    fontFamily: Fonts.heading,
-    color: Colors.textDark,
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 14,
-    fontFamily: Fonts.body,
-    color: Colors.textMuted,
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  loader: {
-    marginBottom: 20,
-  },
-  closeBtn: {
-    marginTop: 16,
-    paddingHorizontal: 24,
-    paddingVertical: 12,
-    backgroundColor: Colors.mist,
-    borderRadius: 8,
-  },
-  closeBtnText: {
-    fontSize: 14,
-    fontFamily: Fonts.heading,
-    color: Colors.textDark,
-  },
+  overlayText: { fontSize: 14, fontFamily: Fonts.body, color: Colors.textMuted },
 });

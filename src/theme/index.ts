@@ -34,6 +34,9 @@ export const Colors = {
   error: '#DC2626',
   errorBg: '#FEF2F2',
   errorBorder: '#FCA5A5',
+  warning: '#B45309',
+  warningBg: '#FFFBEB',
+  warningBorder: '#FCD34D',
   white: '#FFFFFF',
 };
 
