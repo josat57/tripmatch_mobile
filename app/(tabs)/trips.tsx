@@ -7,6 +7,7 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Trips } from '../../src/api/api';
 import { Colors, Fonts } from '../../src/theme';
+import { formatMoney } from '../../src/lib/money';
 import SearchFiltersSheet from '../../src/components/SearchFiltersSheet';
 
 interface Trip {
@@ -99,7 +100,7 @@ export default function TripsScreen() {
     const dest    = [city, country].filter(Boolean).join(', ');
     const pax     = (trip.participants ?? []).length;
     const maxPax  = trip.capacity?.max ?? '?';
-    const budget  = trip.budget?.amount ? `$${trip.budget.amount.toLocaleString()}` : null;
+    const budget  = trip.budget?.amount ? formatMoney(trip.budget.amount, trip.budget.currency) : null;
     const start   = trip.startDate
       ? new Date(trip.startDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
       : null;

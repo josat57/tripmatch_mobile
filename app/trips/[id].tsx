@@ -16,6 +16,7 @@ import { useLocationSharing } from '../../src/hooks/useLocationSharing';
 import { useIncomingShares } from '../../src/hooks/useIncomingShares';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { Colors, Fonts } from '../../src/theme';
+import { formatMoney } from '../../src/lib/money';
 
 type Tab = 'info' | 'members' | 'requests' | 'comments';
 
@@ -411,7 +412,7 @@ export default function TripDetailScreen() {
                 <View style={styles.metaRow}>
                   <Ionicons name="cash-outline" size={15} color={Colors.textMuted} />
                   <Text style={styles.metaText}>
-                    ${trip.budget.amount.toLocaleString()} {trip.budget.currency ?? 'USD'} per person
+                    {formatMoney(trip.budget.amount, trip.budget.currency)} per person
                   </Text>
                 </View>
               )}

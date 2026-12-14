@@ -8,6 +8,7 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Expenses } from '../../../src/api/api';
 import { Colors, Fonts } from '../../../src/theme';
+import { formatMoney } from '../../../src/lib/money';
 
 const CATEGORIES = ['food', 'transport', 'accommodation', 'activities', 'other'] as const;
 type ExpenseCategory = typeof CATEGORIES[number];
@@ -27,9 +28,10 @@ interface Expense {
   settled?: boolean;
 }
 
+// GET /trips/:id/expenses → data.summary (amounts are in the trip's currency).
 interface Summary {
-  total?: number;
-  perPerson?: number;
+  totalExpenses?: number;
+  userShare?: number;
   currency?: string;
 }
 
@@ -37,6 +39,7 @@ export default function TripExpensesScreen() {
   const { id: tripId } = useLocalSearchParams<{ id: string }>();
   const [expenses, setExpenses]   = useState<Expense[]>([]);
   const [summary, setSummary]     = useState<Summary>({});
+  const currency = summary.currency ?? 'USD';
   const [loading, setLoading]     = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -122,7 +125,7 @@ export default function TripExpensesScreen() {
         </Text>
       </View>
       <View style={styles.cardRight}>
-        <Text style={styles.cardAmount}>${item.amount.toLocaleString()}</Text>
+        <Text style={styles.cardAmount}>{formatMoney(item.amount, currency)}</Text>
         {!item.settled && (
           <TouchableOpacity onPress={() => handleSettle(item)} style={styles.settleBtn}>
             <Text style={styles.settleBtnText}>Settle</Text>
@@ -148,16 +151,16 @@ export default function TripExpensesScreen() {
       />
       <View style={styles.container}>
         {/* Summary banner */}
-        {(summary.total !== undefined) && (
+        {(summary.totalExpenses !== undefined) && (
           <View style={styles.summary}>
             <View style={styles.summaryItem}>
               <Text style={styles.summaryLabel}>Total</Text>
-              <Text style={styles.summaryValue}>{summary.currency ?? '$'}{summary.total?.toLocaleString()}</Text>
+              <Text style={styles.summaryValue}>{formatMoney(summary.totalExpenses, currency)}</Text>
             </View>
-            {summary.perPerson !== undefined && (
+            {summary.userShare !== undefined && (
               <View style={styles.summaryItem}>
-                <Text style={styles.summaryLabel}>Per person</Text>
-                <Text style={styles.summaryValue}>{summary.currency ?? '$'}{summary.perPerson?.toLocaleString()}</Text>
+                <Text style={styles.summaryLabel}>Your share</Text>
+                <Text style={styles.summaryValue}>{formatMoney(summary.userShare, currency)}</Text>
               </View>
             )}
           </View>

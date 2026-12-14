@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Image,
@@ -7,14 +7,22 @@ import {
 import { Stack, router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
-import { Trips, KYC } from '../../src/api/api';
+import { Trips, KYC, type TripCurrencyDefaults } from '../../src/api/api';
 import { Colors, Fonts } from '../../src/theme';
 import DatePickerModal from '../../src/components/DatePickerModal';
 import TripCreationPolicyModal, { getTripPolicyAccepted } from '../../src/components/TripCreationPolicyModal';
 
 const CATEGORIES = ['Adventure', 'Relaxation', 'Cultural', 'Business', 'Educational', 'Other'];
 const TRAVEL_STYLES = ['Adventure', 'Cultural', 'Luxury', 'Budget', 'Backpacking', 'Beach', 'Hiking', 'Wellness'];
-const CURRENCIES = ['USD', 'EUR', 'GBP', 'AUD', 'CAD'];
+// Shown until the defaults load (or if they can't).
+const FALLBACK_CURRENCIES = ['USD', 'EUR', 'GBP'];
+
+// Country field is free text: match an ISO code or a name, case-insensitively.
+const findCountry = (info: TripCurrencyDefaults | null, text: string) => {
+  const t = text.trim().toLowerCase();
+  if (!info || !t) return undefined;
+  return info.countries.find((c) => c.code.toLowerCase() === t || c.name.toLowerCase() === t);
+};
 
 function formatDate(d: Date) {
   const y = d.getFullYear();
@@ -41,6 +49,36 @@ export default function CreateTripScreen() {
   const [maxPax, setMaxPax]           = useState('');
   const [category, setCategory]       = useState('');
   const [styles2, setStyles2]         = useState<string[]>([]);
+
+  // Currency follows the trip's country, else the creator's own country (the
+  // same rule the API applies), until the creator picks one themselves.
+  const [currencyInfo, setCurrencyInfo] = useState<TripCurrencyDefaults | null>(null);
+  const currencyChosen = useRef(false);
+
+  useEffect(() => {
+    Trips.getCurrencyDefaults()
+      .then(setCurrencyInfo)
+      .catch(() => { /* keep USD; the server applies the same defaults */ });
+  }, []);
+
+  useEffect(() => {
+    if (!currencyInfo || currencyChosen.current) return;
+    setCurrency(findCountry(currencyInfo, country)?.currency ?? currencyInfo.defaultCurrency);
+  }, [currencyInfo, country]);
+
+  const chooseCurrency = (c: string) => {
+    currencyChosen.current = true;
+    setCurrency(c);
+  };
+
+  // Selected, trip country's and creator's currency first, then common ones,
+  // then every other supported currency.
+  const userCurrency = currencyInfo?.countries.find((c) => c.code === currencyInfo.userCountry)?.currency;
+  const suggested = Array.from(new Set(
+    [currency, findCountry(currencyInfo, country)?.currency, userCurrency, ...FALLBACK_CURRENCIES]
+      .filter((c): c is string => Boolean(c)),
+  ));
+  const currencyOptions = [...suggested, ...(currencyInfo?.currencies ?? []).filter((c) => !suggested.includes(c))];
 
   // Check if trip creator policy was accepted on mount
   useEffect(() => {
@@ -141,9 +179,10 @@ export default function CreateTripScreen() {
       };
       if (startDate) payload.startDate = startDate;
       if (endDate)   payload.endDate   = endDate;
-      if (budgetAmount && !isNaN(Number(budgetAmount))) {
-        payload.budget = { amount: Number(budgetAmount), currency };
-      }
+      // Always send the currency shown, so the trip uses exactly what the
+      // creator saw (the country default or their own pick).
+      const amount = budgetAmount && !isNaN(Number(budgetAmount)) ? Number(budgetAmount) : 0;
+      payload.budget = { amount, currency };
       if (maxPax && !isNaN(Number(maxPax))) {
         payload.capacity = { max: Number(maxPax) };
       }
@@ -347,10 +386,11 @@ export default function CreateTripScreen() {
             <View style={[styles.field, { flex: 1 }]}>
               <Text style={styles.label}>Currency</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 2 }}>
-                {CURRENCIES.map((c) => (
+                {currencyOptions.map((c) => (
                   <TouchableOpacity
                     key={c}
-                    onPress={() => setCurrency(c)}
+                    onPress={() => chooseCurrency(c)}
+                    accessibilityLabel={`Currency ${c}`}
                     style={[styles.currencyChip, currency === c && styles.chipActive]}
                   >
                     <Text style={[styles.chipText, currency === c && styles.chipTextActive]}>{c}</Text>

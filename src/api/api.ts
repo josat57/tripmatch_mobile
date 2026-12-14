@@ -196,7 +196,20 @@ export const Messaging = {
 };
 
 // ── Trips ─────────────────────────────────────────────────────────────────────
+// GET /trips/currency-defaults — the create form's currency defaults.
+export interface TripCurrencyDefaults {
+  userCountry: string | null; // ISO code
+  defaultCurrency: string; // the creator's local currency (or USD)
+  currencies: string[]; // every currency a trip may use
+  countries: { code: string; name: string; currency: string }[];
+}
+
 export const Trips = {
+  // Defaults: trip country's currency, else the creator's country's, else USD.
+  getCurrencyDefaults: async () => {
+    const res = await api.get('/trips/currency-defaults');
+    return unwrap(res) as TripCurrencyDefaults;
+  },
   list: async (page = 1, limit = 20, filters?: Record<string, unknown>) => {
     const res = await api.get('/trips/all_trips', { params: { page, limit, ...filters } });
     return unwrap(res);
