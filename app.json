@@ -17,7 +17,7 @@
     "android": {
       "package": "io.tripmatch.app",
       "adaptiveIcon": {
-        "backgroundColor": "#0B1F3B",
+        "backgroundColor": "#0c1209",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
